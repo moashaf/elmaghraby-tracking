@@ -13,7 +13,7 @@ import { findLocalizedReport, getStatusLabel, languageToLocale, localizeReportCe
 import { signedProductImageUrls } from "@/lib/product-images";
 import { buildReport } from "@/lib/reports/build-reports";
 import type { ProductKindFilter, ShipmentStageFilter } from "@/lib/reports/constants";
-import { supportsIncomingFilters, supportsShipmentStageFilter, supportsProductImages, hasShipmentLinks, hasDocumentDownload, supportsReportPagination, INCOMING_PRODUCTS_PAGE_SIZE, SHIPMENT_SERIAL_COLUMN, SHIPMENT_TABLE_CLASS } from "@/lib/reports/constants";
+import { supportsIncomingFilters, supportsCategoryFilter, supportsShipmentStageFilter, supportsProductImages, hasShipmentLinks, hasDocumentDownload, supportsReportPagination, INCOMING_PRODUCTS_PAGE_SIZE, SHIPMENT_SERIAL_COLUMN, SHIPMENT_TABLE_CLASS } from "@/lib/reports/constants";
 import { todayIso, type ReportRow } from "@/lib/reports/shipment-helpers";
 import { sumReportColumn, OPEN_SHIPMENT_STATUS_SORT_ORDER, type ShipmentStatusSummary } from "@/lib/shipment-container-count";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
@@ -84,6 +84,7 @@ export default function ReportDetailPage() {
 
   const showImages = withImages && supportsProductImages(params.slug);
   const showIncomingFilters = supportsIncomingFilters(params.slug);
+  const showCategoryFilter = supportsCategoryFilter(params.slug);
   const showShipmentStageFilter = supportsShipmentStageFilter(params.slug);
   const showShipmentLinks = hasShipmentLinks(params.slug);
   const showShipmentActions =
@@ -92,13 +93,13 @@ export default function ReportDetailPage() {
   const showDocumentDownload = hasDocumentDownload(params.slug) && params.slug === "container-files";
 
   useEffect(() => {
-    if (!showIncomingFilters) return;
+    if (!showCategoryFilter) return;
     void fetchAllFromTable<ProductCategory>(createClient(), "product_categories", "id,name_ar,code,parent_id,is_active", {
       column: "name_ar",
     }).then((result) => {
       if (!result.error) setCategories(result.data);
     });
-  }, [showIncomingFilters]);
+  }, [showCategoryFilter]);
 
   const isChinaArrivals = params.slug === "china-arrivals";
   useEffect(() => {
@@ -138,7 +139,7 @@ export default function ReportDetailPage() {
     const exportAll = Boolean(options?.exportAll);
     setLoading(true);
     const result = await buildReport(params.slug, from, to, {
-      categoryId: categoryId || undefined,
+      categoryId: showCategoryFilter && categoryId ? categoryId : undefined,
       productKind: showIncomingFilters ? productKind : undefined,
       shipmentStage: showShipmentStageFilter ? shipmentStage : undefined,
       page: paginatedReport && !exportAll ? targetPage : undefined,
@@ -192,7 +193,7 @@ export default function ReportDetailPage() {
   }, [params.slug]);
 
   useEffect(() => {
-    if (!showIncomingFilters) return;
+    if (!showIncomingFilters && !showCategoryFilter) return;
     setPage(1);
     void load(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -501,12 +502,12 @@ export default function ReportDetailPage() {
 
         <div
           className={`grid gap-3 ${
-            report.dateFilter !== "none" || showIncomingFilters
+            report.dateFilter !== "none" || showIncomingFilters || showCategoryFilter
               ? "sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_160px_160px_auto]"
               : "sm:grid-cols-[minmax(0,1fr)_auto]"
           }`}
         >
-          {showIncomingFilters ? (
+          {showCategoryFilter ? (
             <SearchableSelect
               options={[{ value: "", label: ui("كل الفئات"), keywords: "" }, ...categoryOptions]}
               placeholder={ui("فلتر حسب الفئة...")}
@@ -543,7 +544,7 @@ export default function ReportDetailPage() {
             </>
           ) : null}
           <input className="input" placeholder={ui("بحث داخل التقرير")} value={query} onChange={(event) => setQuery(event.target.value)} />
-          {report.dateFilter !== "none" || showIncomingFilters ? (
+          {report.dateFilter !== "none" || showIncomingFilters || showCategoryFilter ? (
             <button className="btn" onClick={applyFilters} type="button">
               {ui("تطبيق")}
             </button>

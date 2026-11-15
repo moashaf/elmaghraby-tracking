@@ -73,6 +73,19 @@ export function supportsIncomingFilters(slug: string) {
   return slug === INCOMING_FILTER_SLUG || slug === "china-warehouse" || slug === "china-arrivals";
 }
 
+/** Category dropdown (includes descendants of the selected category). */
+export const CATEGORY_FILTER_SLUGS: ReportSlug[] = [
+  INCOMING_FILTER_SLUG,
+  "china-warehouse",
+  "china-arrivals",
+  "new-products",
+  "disassembled-products",
+];
+
+export function supportsCategoryFilter(slug: string) {
+  return CATEGORY_FILTER_SLUGS.includes(slug as ReportSlug);
+}
+
 export function supportsShipmentStageFilter(slug: string) {
   return slug === INCOMING_FILTER_SLUG;
 }

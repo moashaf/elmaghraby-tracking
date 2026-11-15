@@ -1,17 +1,30 @@
+function asRecord(error: unknown): Record<string, unknown> | null {
+  if (error && typeof error === "object") return error as Record<string, unknown>;
+  return null;
+}
+
+function readString(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : "";
+}
+
 export function getSupabaseErrorMessage(error: unknown) {
+  const record = asRecord(error);
   const message =
     error instanceof Error
       ? error.message
       : typeof error === "string"
         ? error
-        : "";
+        : readString(record?.message);
 
   const cause =
     error instanceof Error && error.cause instanceof Error
       ? error.cause.message
       : "";
 
-  const combined = `${message} ${cause}`.trim();
+  const details = readString(record?.details);
+  const hint = readString(record?.hint);
+  const code = readString(record?.code);
+  const combined = [message, details, hint, cause, code].filter(Boolean).join(" — ");
 
   if (
     combined.includes("ENOTFOUND") ||
@@ -22,15 +35,22 @@ export function getSupabaseErrorMessage(error: unknown) {
   }
 
   if (
+    /jwt|pgrst301|invalid claim|expired token|not authenticated/i.test(`${combined} ${code}`)
+  ) {
+    return "انتهت جلسة الدخول على هذا المتصفح. اخرج وادخل مرة أخرى، ولو فضلت المشكلة امسح بيانات الموقع من إعدادات كروم ثم ادخل تاني.";
+  }
+
+  if (
     message.includes("fetch failed") ||
     message.includes("Failed to fetch") ||
     message.includes("NetworkError") ||
-    message.includes("Load failed")
+    message.includes("Load failed") ||
+    /failed to fetch|networkerror|load failed/i.test(combined)
   ) {
-    return "تعذر الاتصال بـ Supabase. تأكد من رابط NEXT_PUBLIC_SUPABASE_URL في Vercel، وأن مشروع Supabase يعمل، ثم Redeploy.";
+    return "تعذر الاتصال بـ Supabase من هذا المتصفح. جرّب وضع التصفح المتخفي أو عطّل الإضافات (AdBlock/VPN)، أو امسح بيانات الموقع في كروم.";
   }
 
-  return message || "حدث خطأ غير متوقع أثناء الاتصال بـ Supabase.";
+  return combined || "حدث خطأ غير متوقع أثناء الاتصال بـ Supabase.";
 }
 
 export async function checkSupabaseReachable(url: string, key: string) {
