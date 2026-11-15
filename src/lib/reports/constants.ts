@@ -46,6 +46,9 @@ export function supportsProductImages(slug: string) {
   return PRODUCT_IMAGE_REPORT_SLUGS.includes(slug as ReportSlug);
 }
 
+/** Excel/print image fidelity after "بالصور" is checked. Default is the current compact sheet. */
+export type ReportImageQuality = "standard" | "original";
+
 /** Serial number column in shipment tables (مسلسل). */
 export const SHIPMENT_SERIAL_COLUMN = "م";
 

@@ -476,6 +476,19 @@ html.dark .table-head {
     print-color-adjust: exact;
   }
 
+  .report-print-product-img-hq {
+    width: 48mm !important;
+    height: 48mm !important;
+    max-width: 48mm !important;
+    max-height: 48mm !important;
+  }
+
+  .report-print-image-col-hq {
+    width: 52mm !important;
+    min-width: 52mm !important;
+    max-width: 52mm !important;
+  }
+
   .report-print-col-serial {
     width: 8mm;
     min-width: 8mm;
@@ -811,4 +824,9 @@ html.dark .table-head {
   border-radius: 0.375rem;
   border: 1px solid var(--border);
   background: #fff;
+}
+
+.report-print-product-img-hq {
+  height: 8rem;
+  width: 8rem;
 }

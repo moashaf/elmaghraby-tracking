@@ -10,9 +10,9 @@ import { ErrorMessage, PageHeader } from "@/components/ui";
 import { useLanguage } from "@/context/language-context";
 import { buildCategorySelectOptions } from "@/lib/category-options";
 import { findLocalizedReport, getStatusLabel, languageToLocale, localizeReportCell } from "@/lib/i18n";
-import { signedProductImageUrls } from "@/lib/product-images";
+import { productImagePreviewTransform, signedProductImageUrls } from "@/lib/product-images";
 import { buildReport } from "@/lib/reports/build-reports";
-import type { ProductKindFilter, ShipmentStageFilter } from "@/lib/reports/constants";
+import type { ProductKindFilter, ReportImageQuality, ShipmentStageFilter } from "@/lib/reports/constants";
 import { supportsIncomingFilters, supportsCategoryFilter, supportsShipmentStageFilter, supportsProductImages, hasShipmentLinks, hasDocumentDownload, supportsReportPagination, INCOMING_PRODUCTS_PAGE_SIZE, SHIPMENT_SERIAL_COLUMN, SHIPMENT_TABLE_CLASS } from "@/lib/reports/constants";
 import { todayIso, type ReportRow } from "@/lib/reports/shipment-helpers";
 import { sumReportColumn, OPEN_SHIPMENT_STATUS_SORT_ORDER, type ShipmentStatusSummary } from "@/lib/shipment-container-count";
@@ -69,6 +69,7 @@ export default function ReportDetailPage() {
   const [shipmentStage, setShipmentStage] = useState<ShipmentStageFilter>("all");
   const [categoryId, setCategoryId] = useState("");
   const [withImages, setWithImages] = useState(false);
+  const [imageQuality, setImageQuality] = useState<ReportImageQuality>("standard");
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [availableReceiptDates, setAvailableReceiptDates] = useState<string[]>([]);
   const [imageUrls, setImageUrls] = useState<Map<string, string>>(new Map());
@@ -166,7 +167,7 @@ export default function ReportDetailPage() {
 
       if (withImages && supportsProductImages(params.slug)) {
         const paths = result.rows.map((row) => row._imagePath).filter((path): path is string => Boolean(path));
-        const urls = await signedProductImageUrls(paths, { width: 360, quality: 80 });
+        const urls = await signedProductImageUrls(paths, productImagePreviewTransform(imageQuality));
         setImageUrls(urls);
       } else {
         setImageUrls(new Map());
@@ -206,10 +207,10 @@ export default function ReportDetailPage() {
     }
     void (async () => {
       const paths = rows.map((row) => row._imagePath).filter((path): path is string => Boolean(path));
-      setImageUrls(await signedProductImageUrls(paths, { width: 360, quality: 80 }));
+      setImageUrls(await signedProductImageUrls(paths, productImagePreviewTransform(imageQuality)));
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [withImages, rows, params.slug]);
+  }, [withImages, imageQuality, rows, params.slug]);
 
   const filteredRows = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -282,14 +283,14 @@ export default function ReportDetailPage() {
     if (supportsProductImages(params.slug)) {
       const paths = rowsForPrint.map((row) => row._imagePath).filter((path): path is string => Boolean(path));
       if (paths.length) {
-        const urls = await signedProductImageUrls(paths, { width: 360, quality: 80 });
+        const urls = await signedProductImageUrls(paths, productImagePreviewTransform(imageQuality));
         if (paginatedReport) {
           setPrintImageUrls(urls);
         } else {
           if (!withImages) setWithImages(true);
           setImageUrls(urls);
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await new Promise((resolve) => setTimeout(resolve, imageQuality === "original" ? 800 : 400));
       }
     }
 
@@ -404,6 +405,7 @@ export default function ReportDetailPage() {
       rows: exportRows,
       columns: exportColumnKeys,
       imageStoragePaths,
+      imageQuality,
       linkColumn: showDocumentLinks ? "الرابط" : undefined,
       linkUrls,
       linkLabel: ui("فتح الملف"),
@@ -443,10 +445,36 @@ export default function ReportDetailPage() {
           {ui("طباعة PDF")}
         </button>
         {supportsProductImages(params.slug) ? (
-          <label className="ms-auto flex items-center gap-2 rounded-md border border-[var(--border)] px-3 py-2 text-sm">
-            <input checked={withImages} onChange={(event) => setWithImages(event.target.checked)} type="checkbox" />
-            {ui("بالصور")}
-          </label>
+          <div className="ms-auto flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 rounded-md border border-[var(--border)] px-3 py-2 text-sm">
+              <input checked={withImages} onChange={(event) => setWithImages(event.target.checked)} type="checkbox" />
+              {ui("بالصور")}
+            </label>
+            {withImages ? (
+              <div className="flex items-center gap-1 rounded-md border border-[var(--border)] p-1 text-sm">
+                <label className={`cursor-pointer rounded px-2 py-1 ${imageQuality === "standard" ? "bg-[var(--primary)] text-white" : ""}`}>
+                  <input
+                    className="sr-only"
+                    checked={imageQuality === "standard"}
+                    name="report-image-quality"
+                    onChange={() => setImageQuality("standard")}
+                    type="radio"
+                  />
+                  {ui("شيت عادي")}
+                </label>
+                <label className={`cursor-pointer rounded px-2 py-1 ${imageQuality === "original" ? "bg-[var(--primary)] text-white" : ""}`}>
+                  <input
+                    className="sr-only"
+                    checked={imageQuality === "original"}
+                    name="report-image-quality"
+                    onChange={() => setImageQuality("original")}
+                    type="radio"
+                  />
+                  {ui("كواليتي عالية")}
+                </label>
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -559,7 +587,11 @@ export default function ReportDetailPage() {
               {showShipmentActions ? (
                 <th className="table-actions-first p-2 text-right print:hidden">{ui("فتح الشحنة")}</th>
               ) : null}
-              {tableShowImages ? <th className="report-print-image-col p-2 text-center">{ui("صورة")}</th> : null}
+              {tableShowImages ? (
+                <th className={`report-print-image-col p-2 text-center ${imageQuality === "original" ? "report-print-image-col-hq" : ""}`}>
+                  {ui("صورة")}
+                </th>
+              ) : null}
               {columns.map((column) => (
                 <th className={`p-2 text-right ${printColumnClass(column)} ${dataColumnClass(column)}`} key={column}>
                   {tc(column)}
@@ -603,12 +635,12 @@ export default function ReportDetailPage() {
                       </td>
                     ) : null}
                     {tableShowImages ? (
-                      <td className="report-print-image-col p-2 text-center">
+                      <td className={`report-print-image-col p-2 text-center ${imageQuality === "original" ? "report-print-image-col-hq" : ""}`}>
                         {row._imagePath && tableImageUrls.get(row._imagePath) ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             alt=""
-                            className="report-print-product-img"
+                            className={`report-print-product-img ${imageQuality === "original" ? "report-print-product-img-hq" : ""}`}
                             src={tableImageUrls.get(row._imagePath)}
                           />
                         ) : (

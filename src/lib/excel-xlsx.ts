@@ -50,8 +50,18 @@ export function collectExcelColumns(rows: ExcelSheetRow[], preferred?: string[])
   return keys;
 }
 
-function columnWidth(name: string, isImage: boolean) {
-  if (isImage) return 14;
+function excelImageExtension(bytes: Uint8Array): "jpeg" | "png" | "gif" {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "png";
+  }
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    return "gif";
+  }
+  return "jpeg";
+}
+
+function columnWidth(name: string, isImage: boolean, largeImages = false) {
+  if (isImage) return largeImages ? 22 : 14;
   if (name === "SKU") return 14;
   if (name === "المنتج") return 32;
   if (name === "التصنيف") return 16;
@@ -72,6 +82,7 @@ export async function packXlsxWithEmbeddedImages(options: {
   columns?: string[];
   imageColumnLabel?: string;
   imagesByRow?: Array<Uint8Array | null | undefined>;
+  largeImages?: boolean;
   linkColumn?: string;
   linkUrls?: Array<string | null | undefined>;
   linkLabel?: string;
@@ -81,6 +92,7 @@ export async function packXlsxWithEmbeddedImages(options: {
     rows,
     imageColumnLabel = "صورة",
     imagesByRow,
+    largeImages = false,
     linkColumn,
     linkUrls,
     linkLabel = "فتح الملف",
@@ -96,7 +108,7 @@ export async function packXlsxWithEmbeddedImages(options: {
   worksheet.columns = headers.map((header, index) => ({
     header,
     key: `c${index}`,
-    width: columnWidth(header, header === imageColumnLabel),
+    width: columnWidth(header, header === imageColumnLabel, largeImages),
   }));
   worksheet.getRow(1).font = { bold: true };
   worksheet.getRow(1).alignment = { vertical: "middle", wrapText: true };
@@ -142,12 +154,12 @@ export async function packXlsxWithEmbeddedImages(options: {
     if (imageId == null) {
       imageId = workbook.addImage({
         base64: uint8ToBase64(image),
-        extension: "jpeg",
+        extension: excelImageExtension(image),
       });
       imageIdByFingerprint.set(fingerprint, imageId);
     }
 
-    excelRow.height = 58;
+    excelRow.height = largeImages ? 118 : 58;
     worksheet.addImage(imageId, {
       tl: { col: imageColIndex, row: rowNumber - 1 },
       br: { col: imageColIndex + 1, row: rowNumber },

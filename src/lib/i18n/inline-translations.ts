@@ -556,6 +556,14 @@ export const INLINE_TRANSLATIONS: Record<string, InlineEntry> = {
     "en": "With images",
     "zh": "含图片"
   },
+  "شيت عادي": {
+    "en": "Standard sheet",
+    "zh": "普通表格"
+  },
+  "كواليتي عالية": {
+    "en": "High quality",
+    "zh": "高画质"
+  },
   "فلترة حسب تاريخ الإغلاق": {
     "en": "Filter by closing date",
     "zh": "按结案日期筛选"

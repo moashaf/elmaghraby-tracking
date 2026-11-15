@@ -3,11 +3,18 @@ import { createClient } from "@/lib/supabase/client";
 import { mapPool } from "@/lib/map-pool";
 import { PRODUCT_IMAGES_BUCKET } from "@/lib/storage-path";
 
+export type ExcelImageQuality = "standard" | "original";
+
 const THUMB_CONCURRENCY = 8;
 const THUMB_PIXELS = 160;
 const MAX_THUMB_BYTES = 20000;
 const TOTAL_THUMBS_BUDGET = 8 * 1024 * 1024;
 const FETCH_MS = 8000;
+const ORIGINAL_CONCURRENCY = 4;
+const ORIGINAL_MAX_EDGE = 2000;
+const ORIGINAL_MAX_BYTES = 2.5 * 1024 * 1024;
+const ORIGINAL_BUDGET = 80 * 1024 * 1024;
+const ORIGINAL_FETCH_MS = 25000;
 
 function xlsxFilename(name: string) {
   return name.toLowerCase().endsWith(".xlsx") ? name : `${name.replace(/\.xls$/i, "")}.xlsx`;
@@ -29,9 +36,9 @@ function triggerDownload(bytes: Uint8Array, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-async function fetchWithTimeout(url: string) {
+async function fetchWithTimeout(url: string, timeoutMs = FETCH_MS) {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), FETCH_MS);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) return null;
@@ -47,6 +54,49 @@ async function encodeCanvasJpeg(canvas: HTMLCanvasElement, quality: number) {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
   if (!blob) return null;
   return new Uint8Array(await blob.arrayBuffer());
+}
+
+function isEmbeddableImage(bytes: Uint8Array) {
+  if (bytes.length < 8) return false;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return true;
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return true;
+  return false;
+}
+
+async function fitOriginalImage(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (bytes.length <= ORIGINAL_MAX_BYTES && isEmbeddableImage(bytes)) return bytes;
+  if (typeof createImageBitmap !== "function") return isEmbeddableImage(bytes) ? bytes : null;
+
+  try {
+    const bitmap = await createImageBitmap(
+      new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer])
+    );
+    const scale = Math.min(ORIGINAL_MAX_EDGE / bitmap.width, ORIGINAL_MAX_EDGE / bitmap.height, 1);
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return isEmbeddableImage(bytes) ? bytes : null;
+    }
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    for (const quality of [0.92, 0.86, 0.8]) {
+      const encoded = await encodeCanvasJpeg(canvas, quality);
+      if (encoded && encoded.length <= ORIGINAL_MAX_BYTES) return encoded;
+    }
+    return encodeCanvasJpeg(canvas, 0.8);
+  } catch {
+    return isEmbeddableImage(bytes) ? bytes : null;
+  }
 }
 
 async function jpegThumb(bytes: Uint8Array): Promise<Uint8Array | null> {
@@ -86,23 +136,29 @@ async function jpegThumb(bytes: Uint8Array): Promise<Uint8Array | null> {
   }
 }
 
-async function thumbFromPath(path: string) {
+async function thumbFromPath(path: string, quality: ExcelImageQuality) {
   const signed = await createClient()
     .storage.from(PRODUCT_IMAGES_BUCKET)
-    .createSignedUrl(path, 120, {
-      transform: { width: THUMB_PIXELS, height: THUMB_PIXELS, resize: "contain", quality: 75 },
-    });
+    .createSignedUrl(
+      path,
+      120,
+      quality === "original"
+        ? undefined
+        : {
+            transform: { width: THUMB_PIXELS, height: THUMB_PIXELS, resize: "contain", quality: 75 },
+          }
+    );
   const url = signed.error ? null : signed.data?.signedUrl;
   if (!url) return null;
-  const bytes = await fetchWithTimeout(url);
+  const bytes = await fetchWithTimeout(url, quality === "original" ? ORIGINAL_FETCH_MS : FETCH_MS);
   if (!bytes?.length) return null;
-  return jpegThumb(bytes);
+  return quality === "original" ? fitOriginalImage(bytes) : jpegThumb(bytes);
 }
 
-async function thumbFromUrl(url: string) {
-  const bytes = await fetchWithTimeout(url);
+async function thumbFromUrl(url: string, quality: ExcelImageQuality) {
+  const bytes = await fetchWithTimeout(url, quality === "original" ? ORIGINAL_FETCH_MS : FETCH_MS);
   if (!bytes?.length) return null;
-  return jpegThumb(bytes);
+  return quality === "original" ? fitOriginalImage(bytes) : jpegThumb(bytes);
 }
 
 export async function downloadExcelWithOptionalImages(options: {
@@ -116,7 +172,9 @@ export async function downloadExcelWithOptionalImages(options: {
   linkColumn?: string;
   linkUrls?: Array<string | null | undefined>;
   linkLabel?: string;
+  imageQuality?: ExcelImageQuality;
 }) {
+  const imageQuality = options.imageQuality ?? "standard";
   const hasImages = Boolean(
     options.imageStoragePaths?.some((path) => path) || options.imageUrls?.some((url) => url)
   );
@@ -145,13 +203,22 @@ export async function downloadExcelWithOptionalImages(options: {
 
   const thumbs = new Map<string, Uint8Array>();
   let used = 0;
-  const fetched = await mapPool([...uniqueSources.entries()], THUMB_CONCURRENCY, async ([key, source]) => {
-    const thumb = source.path ? await thumbFromPath(source.path) : source.url ? await thumbFromUrl(source.url) : null;
-    return [key, thumb] as const;
-  });
+  const budget = imageQuality === "original" ? ORIGINAL_BUDGET : TOTAL_THUMBS_BUDGET;
+  const fetched = await mapPool(
+    [...uniqueSources.entries()],
+    imageQuality === "original" ? ORIGINAL_CONCURRENCY : THUMB_CONCURRENCY,
+    async ([key, source]) => {
+      const thumb = source.path
+        ? await thumbFromPath(source.path, imageQuality)
+        : source.url
+          ? await thumbFromUrl(source.url, imageQuality)
+          : null;
+      return [key, thumb] as const;
+    }
+  );
   for (const [key, thumb] of fetched) {
     if (!thumb) continue;
-    if (used + thumb.length > TOTAL_THUMBS_BUDGET) continue;
+    if (used + thumb.length > budget) continue;
     used += thumb.length;
     thumbs.set(key, thumb);
   }
@@ -172,6 +239,7 @@ export async function downloadExcelWithOptionalImages(options: {
     columns: options.columns,
     imageColumnLabel: options.imageColumnLabel,
     imagesByRow,
+    largeImages: imageQuality === "original",
     linkColumn: options.linkColumn,
     linkUrls: options.linkUrls,
     linkLabel: options.linkLabel,

@@ -14,6 +14,12 @@ export async function uploadProductImage(productId: string, file: File) {
   return { error: null, path };
 }
 
+/** On-screen/print transform. `original` keeps the uploaded file; `standard` is the current compact preview. */
+export function productImagePreviewTransform(quality: "standard" | "original" = "standard") {
+  if (quality === "original") return undefined;
+  return { width: 360, quality: 80 };
+}
+
 export async function signedProductImageUrl(
   path: string,
   expiresIn = 3600,
