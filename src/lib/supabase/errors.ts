@@ -58,10 +58,51 @@ export async function checkSupabaseReachable(url: string, key: string) {
     const response = await fetch(`${url.replace(/\/$/, "")}/auth/v1/health`, {
       headers: { apikey: key },
     });
-    if (!response.ok) {
-      return { ok: false as const, message: `Supabase ردّ بحالة ${response.status}. تحقق من إعدادات المشروع.` };
+    if (response.ok) return { ok: true as const };
+
+    let body = "";
+    try {
+      body = (await response.text()).slice(0, 400);
+    } catch {
+      body = "";
     }
-    return { ok: true as const };
+
+    if (response.status === 402) {
+      const quota = /exceed/i.test(body);
+      const overdue = /overdue|payment/i.test(body);
+      if (overdue) {
+        return {
+          ok: false as const,
+          message:
+            "مشروع قاعدة البيانات متوقف بسبب فاتورة مستحقة. افتح supabase.com/dashboard ثم Billing وادفع أو حدّث البطاقة. البيانات موجودة ومش اتمسحت.",
+        };
+      }
+      if (quota) {
+        return {
+          ok: false as const,
+          message:
+            "مشروع قاعدة البيانات متوقف لأنه تجاوز حد الخطة (حجم أو ترافيك). افتح supabase.com/dashboard ثم Billing وUsage: Upgrade أو انتظر بداية الدورة الجديدة. البيانات موجودة ومش اتمسحت.",
+        };
+      }
+      return {
+        ok: false as const,
+        message:
+          "مشروع قاعدة البيانات متوقف مؤقتاً (حد استخدام أو فاتورة). افتح supabase.com/dashboard وتأكد أن المشروع Active، ثم راجع Billing. البيانات موجودة ومش اتمسحت.",
+      };
+    }
+
+    if (response.status === 540) {
+      return {
+        ok: false as const,
+        message:
+          "مشروع قاعدة البيانات متوقف (Paused). افتح supabase.com/dashboard واضغط Restore / Unpause ثم انتظر دقيقة وأعد تحميل الصفحة.",
+      };
+    }
+
+    return {
+      ok: false as const,
+      message: `تعذر الاتصال بقاعدة البيانات (حالة ${response.status}). تحقق من المشروع في supabase.com/dashboard.`,
+    };
   } catch (error) {
     return { ok: false as const, message: getSupabaseErrorMessage(error) };
   }

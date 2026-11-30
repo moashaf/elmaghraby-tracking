@@ -141,7 +141,7 @@ export default function LoginPage() {
                 onChange={(event) => setPassword(event.target.value)}
               />
             </label>
-            <button className="btn w-full" disabled={loading || checking || Boolean(error)} type="submit">
+            <button className="btn w-full" disabled={loading || checking} type="submit">
               <LogIn className="h-4 w-4" />
               {checking
                 ? tr("جاري التحقق...", "Checking...")
